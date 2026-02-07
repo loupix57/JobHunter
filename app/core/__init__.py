@@ -1,0 +1,1 @@
+"""Core modules pour la configuration et les utilitaires de base."""

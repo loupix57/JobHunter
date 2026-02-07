@@ -1,0 +1,1 @@
+"""Système de scrapping intelligent pour les offres d'emploi."""

@@ -1,0 +1,1 @@
+"""API REST avec FastAPI."""

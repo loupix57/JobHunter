@@ -1,0 +1,113 @@
+# Dockerfile pour JobHunter - Système de scrapping d'offres d'emploi
+# Optimisé pour Raspberry Pi 3B+ avec Python 3.9
+
+# Stage 1: Build stage avec toutes les dépendances
+FROM python:3.9-slim as builder
+
+# Variables d'environnement pour Python
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1
+
+# Installation des dépendances système nécessaires
+RUN apt-get update && apt-get install -y \
+    build-essential \
+    libpq-dev \
+    gcc \
+    g++ \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+# Création du répertoire de travail
+WORKDIR /app
+
+# Copie des fichiers de dépendances
+COPY requirements.txt .
+COPY environment.yml .
+
+# Installation de conda pour les dépendances système
+RUN curl -O https://repo.anaconda.com/miniconda/Miniconda3-latest-Linux-x86_64.sh && \
+    bash Miniconda3-latest-Linux-x86_64.sh -b -p /opt/conda && \
+    rm Miniconda3-latest-Linux-x86_64.sh
+
+# Ajout de conda au PATH
+ENV PATH="/opt/conda/bin:$PATH"
+
+# Installation des dépendances via conda
+RUN conda env create -f environment.yml
+
+# Activation de l'environnement conda
+SHELL ["conda", "run", "-n", "jobhunter", "/bin/bash", "-c"]
+
+# Installation des dépendances Python
+RUN pip install --no-cache-dir -r requirements.txt
+
+# Installation de Playwright (nécessaire pour le scraping)
+RUN playwright install chromium
+RUN playwright install-deps
+
+# Stage 2: Runtime stage optimisé
+FROM python:3.9-slim as runtime
+
+# Variables d'environnement
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PATH="/opt/conda/bin:$PATH"
+
+# Installation des dépendances runtime minimales
+RUN apt-get update && apt-get install -y \
+    libpq5 \
+    libgomp1 \
+    libglib2.0-0 \
+    libnss3 \
+    libxss1 \
+    libasound2 \
+    libxtst6 \
+    libxrandr2 \
+    libasound2 \
+    libpangocairo-1.0-0 \
+    libatk1.0-0 \
+    libcairo-gobject2 \
+    libgtk-3-0 \
+    libgdk-pixbuf2.0-0 \
+    && rm -rf /var/lib/apt/lists/*
+
+# Copie de l'environnement conda depuis le stage builder
+COPY --from=builder /opt/conda /opt/conda
+
+# Création d'un utilisateur non-root pour la sécurité
+RUN groupadd -r jobhunter && useradd -r -g jobhunter jobhunter
+
+# Création du répertoire de travail
+WORKDIR /app
+
+# Copie du code de l'application
+COPY --chown=jobhunter:jobhunter . .
+
+# Création des répertoires nécessaires
+RUN mkdir -p /app/logs /app/data && \
+    chown -R jobhunter:jobhunter /app/logs /app/data
+
+# Changement vers l'utilisateur non-root
+USER jobhunter
+
+# Exposition du port
+EXPOSE 8000
+
+# Variables d'environnement par défaut
+ENV API_HOST=0.0.0.0 \
+    API_PORT=8000 \
+    API_WORKERS=2 \
+    DEBUG=false \
+    LOG_LEVEL=INFO \
+    RPI_MODE=true \
+    LOW_MEMORY_MODE=true \
+    MAX_WORKERS=2
+
+# Healthcheck
+HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
+    CMD curl -f http://localhost:8000/api/v1/health || exit 1
+
+# Commande de démarrage
+CMD ["conda", "run", "-n", "jobhunter", "python", "-m", "uvicorn", "app.api.main:app", "--host", "0.0.0.0", "--port", "8000"]

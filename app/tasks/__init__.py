@@ -1,0 +1,1 @@
+"""Système de tâches asynchrones avec Celery."""
